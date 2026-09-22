@@ -45,7 +45,7 @@ flowchart TD
 This demo runs a full loop:
 **real-time sensing -> retargeting -> MuJoCo control/viewing -> optional LeRobotDataset recording**.
 
-TL;DR: `python example/vector_retargeting/my_retargeting_mujoco.py --runtime-config-path src/dex_retargeting/configs/my/teleop_hmf_hand_proto5_release_right_ur7e_joint.yml --dataset-dir path/to/dateset/output`
+TL;DR: `python example/vector_retargeting/my_retargeting_mujoco.py --runtime-config-path src/dex_retargeting/configs/my/teleop_hmf_hand_proto5_release_right_ur7e_joint.yml --dataset-dir path/to/dataset/output`
 
 ---
 
@@ -115,7 +115,7 @@ python example/vector_retargeting/my_retargeting_mujoco.py --runtime-config-path
 
 For honda hand project:
 ```bash
-python example/vector_retargeting/my_retargeting_mujoco.py --runtime-config-path src/dex_retargeting/configs/my/teleop_hmf_hand_proto5_release_right_ur7e_joint.yml --dataset-dir data/sim_hmf_proto5_teleop/basketball
+python example/vector_retargeting/my_retargeting_mujoco.py --runtime-config-path src/dex_retargeting/configs/my/teleop_hmf_hand_proto5_release_right_ur7e_joint.yml --dataset-dir data/lerobot/basketball
 ```
 
 #### 4.2 Useful CLI flags (from `tyro.cli(main)`)
