@@ -74,6 +74,7 @@ dependencies:
       - absl-py==2.3.1
       - anytree==2.13.0
       - attrs==25.4.0
+      - av==15.1.0
       - build==1.4.0
       - certifi==2026.1.4
       - cffi==2.0.0
@@ -105,7 +106,6 @@ dependencies:
       - fonttools==4.61.1
       - fsspec==2025.12.0
       - glfw==2.10.0
-      - h5py==3.15.1
       - idna==3.11
       - imageio==2.37.2
       - imageio-ffmpeg==0.6.0
@@ -118,6 +118,7 @@ dependencies:
       - labmaze==1.0.6
       # - leap==0.0.1
       # - leapc-cffi==0.0.1
+      - lerobot[dataset]==0.6.1  # dataset recording/migration format (pulls torch>=2.7)
       - loguru==0.7.3
       - lxml==6.0.2
       - markdown-it-py==4.0.0
@@ -176,9 +177,9 @@ dependencies:
       - sympy==1.13.1
       - termcolor==3.3.0
       - threadpoolctl==3.6.0
-      # - torch==2.5.1+cu121
-      # - torchaudio==2.5.1+cu121
-      # - torchvision==0.20.1+cu121
+      # - torch==2.11.0+cu130
+      # - torchaudio==2.11.0+cu130
+      # - torchvision==0.26.0+cu130
       - tqdm==4.67.1
       - transforms3d==0.4.2
       - trimesh==4.11.1

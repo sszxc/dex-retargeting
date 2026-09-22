@@ -33,17 +33,17 @@ flowchart TD
     end
     K --> L
 
-    subgraph D[HDF5 Recording]
-        D1["/observations/qpos"]
-        D2["/observations/qvel"]
-        D3["/action"]
-        D4["/observations/images/<camera>"]
+    subgraph D[LeRobotDataset Recording]
+        D1["observation.state = qpos + qvel"]
+        D2["action = mocap pose + ctrl"]
+        D3["observation.images.<camera> (mp4)"]
+        D4["object_* per-frame metadata"]
     end
     V -.optional.-> D
 ```
 
 This demo runs a full loop:
-**real-time sensing -> retargeting -> MuJoCo control/viewing -> optional HDF5 recording**.
+**real-time sensing -> retargeting -> MuJoCo control/viewing -> optional LeRobotDataset recording**.
 
 TL;DR: `python example/vector_retargeting/my_retargeting_mujoco.py --runtime-config-path src/dex_retargeting/configs/my/teleop_hmf_hand_proto5_release_right_ur7e_joint.yml --dataset-dir path/to/dateset/output`
 
@@ -62,7 +62,7 @@ TL;DR: `python example/vector_retargeting/my_retargeting_mujoco.py --runtime-con
   - Finger controls always written into `data.ctrl[finger_ctrl_indices]`
   - Wrist/root can be controlled by mocap (`mocap.wrist_mocap=true`) or by root ctrl indices
 - **Recording**
-  - Save episodes to HDF5 (`qpos`, `qvel`, `action`, camera images)
+  - Save episodes into one LeRobotDataset (v3.0: parquet + AV1 mp4 per camera), see section 5
 - **Visualization**
   - MuJoCo passive viewer (by default, launches two viewers for stereoscopic vision; number controlled via `--viewer-count`)
   - Optional Rerun debug stream (`sensor.rerun_enabled=true`)
@@ -121,7 +121,7 @@ python example/vector_retargeting/my_retargeting_mujoco.py --runtime-config-path
 #### 4.2 Useful CLI flags (from `tyro.cli(main)`)
 
 - `--runtime-config-path`: runtime YAML path
-- `--dataset-dir`: episode output root (default `data/hdf5`)
+- `--dataset-dir`: dataset output root (default `data/lerobot`)
 - `--viewer-count`: number of passive viewer processes (default `2`)
 
 #### 4.3 Keyboard controls
@@ -136,14 +136,22 @@ python example/vector_retargeting/my_retargeting_mujoco.py --runtime-config-path
 
 ### 5. Recording output format
 
-Each run creates a timestamp folder under `--dataset-dir` and writes:
+Each run creates one `LeRobotDataset` (HuggingFace `lerobot` v3.0 layout: `meta/`,
+`data/*.parquet`, `videos/<camera>/*.mp4`) in a timestamp folder under `--dataset-dir`,
+plus `command.txt` (launch command snapshot). Every `e` press appends one episode; the
+dataset is finalized on quit (`q` / Ctrl-C) -- an unsaved in-progress episode is discarded.
+Feature schema (shared with `migrate_hdf5_to_lerobot.py`, defined in `lerobot_schema.py`):
 
-- `command.txt`: launch command snapshot
-- `episode_<idx>.hdf5`
-  - `/observations/qpos`
-  - `/observations/qvel`
-  - `/action`
-  - `/observations/images/<camera_name>`
+- `observation.state`: `[qpos[joint_indices], qvel[joint_indices]]`, float32
+- `action`: `[mocap_pos(3), mocap_quat(4), ctrl]` with `mocap.wrist_mocap`, else just `ctrl`
+- `observation.images.<camera_name>`: 640x480 RGB video (libsvtav1, crf 30)
+- `object_shape_id` / `object_size` / `object_position` / `object_yaw`: the pick task's
+  randomized object, repeated on every frame (NaN for tasks without it)
+- `task`: `simulation.task_name` (falls back to the scene XML stem); `robot_type` in
+  `meta/info.json` is the scene XML stem; `fps` = `control_rate_hz`
+
+Old per-episode HDF5 runs were converted with
+`python example/vector_retargeting/migrate_hdf5_to_lerobot.py <hdf5_dir> data/lerobot/<task>/<name> --fps 60`.
 
 Notes:
 
@@ -308,7 +316,7 @@ optimizer:
 
 When `simulation.socket_publish.enabled: true`, the main loop broadcasts one UDP/JSON
 datagram per control tick (`control_rate_hz`, e.g. 60 Hz) with the `control_hand`'s
-**actual simulated** state -- same values used for HDF5 recording, not the raw
+**actual simulated** state -- same values used for dataset recording, not the raw
 pre-physics retargeting command:
 
 - wrist pose: `data.mocap_pos` / `data.mocap_quat` (post `root_position_offset` /

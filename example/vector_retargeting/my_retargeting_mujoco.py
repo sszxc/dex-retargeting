@@ -8,14 +8,15 @@ from pathlib import Path
 from queue import Empty, Full
 from typing import Optional
 
-import h5py
 import mujoco
 import mujoco.viewer
 import numpy as np
 import tyro
+from lerobot.datasets.lerobot_dataset import LeRobotDataset
 from loguru import logger
 from pynput import keyboard
 
+from lerobot_schema import IMG_HEIGHT, IMG_WIDTH, build_features, build_video_encoder, object_frame_fields
 from mujoco_control import MujocoHandController, read_finger_qpos
 from retarget_worker import run_retarget_worker
 from runtime_config import RuntimeConfig, SHAPE_SIZE_LEN, SimulationConfig, load_runtime_config
@@ -685,7 +686,7 @@ def _reset_randomized_env(
 
 def main(
     runtime_config_path: str,
-    dataset_dir: str = "data/hdf5",
+    dataset_dir: str = "data/lerobot",
     start_key: str = "s",
     stop_key: str = "e",
     track_key: str = "t",
@@ -803,83 +804,26 @@ def main(
     translation_track_key_down = False
     is_recording = False
     episode_idx = 0
-    episode_buffers: Optional[dict[str, list]] = None
-    # Object shape/size/pose sampled at the moment recording started for the in-progress
-    # episode (snapshotted here rather than read at save time, in case a stray 'r' press
-    # re-randomizes the object again before the episode is stopped and saved).
-    episode_object_info: Optional[dict] = None
+    # Per-frame object fields for the in-progress episode, snapshotted when recording
+    # starts (a stray 'r' press may re-randomize the object before the episode is saved).
+    episode_object_fields: dict[str, np.ndarray] = object_frame_fields(None)
 
-    dataset_root = Path(dataset_dir)
-    timestamp = time.strftime("%Y%m%d_%H%M%S", time.localtime())
-    dataset_dir_path = dataset_root / timestamp
-    dataset_dir_path.mkdir(parents=True, exist_ok=True)
-    (dataset_dir_path / "command.txt").write_text(
-        " ".join(sys.argv) + "\n", encoding="utf-8"
+    dataset_root = Path(dataset_dir) / time.strftime("%Y%m%d_%H%M%S", time.localtime())
+    joint_indices = runtime_cfg.simulation.joint_indices
+    state_dim = 2 * len(joint_indices) if joint_indices is not None else model.nq + model.nv
+    action_dim = model.nu + (7 if mocap_id_for_action is not None else 0)  # [mocap_pos, mocap_quat] + ctrl
+    task = runtime_cfg.simulation.task_name or mj_xml_path.stem
+    dataset = LeRobotDataset.create(
+        repo_id=f"local/{dataset_root.name}",
+        fps=int(round(runtime_cfg.simulation.control_rate_hz)),
+        root=dataset_root,  # created here; must not exist yet
+        robot_type=mj_xml_path.stem,
+        features=build_features(state_dim, action_dim, recording_camera_names),
+        rgb_encoder=build_video_encoder(),
+        image_writer_threads=4 * len(recording_camera_names),  # async PNG dumps keep the control loop responsive
     )
-
-    def init_episode_buffers() -> dict[str, list]:
-        buffers: dict[str, list] = {
-            "/observations/qpos": [],
-            "/observations/qvel": [],
-            "/action": [],
-        }
-        for cam in recording_camera_names:
-            buffers[f"/observations/images/{cam}"] = []
-        return buffers
-
-    def save_episode(
-        buffers: dict[str, list], idx: int, object_info: Optional[dict] = None
-    ) -> None:
-        if not buffers["/action"]:
-            logger.warning(f"Episode {idx} has no steps; skipping save.")
-            return
-
-        qpos_array = np.stack(buffers["/observations/qpos"], axis=0)
-        qvel_array = np.stack(buffers["/observations/qvel"], axis=0)
-        action_array = np.stack(buffers["/action"], axis=0)
-
-        max_timesteps = min(
-            qpos_array.shape[0], qvel_array.shape[0], action_array.shape[0]
-        )
-        qpos_array = qpos_array[:max_timesteps]
-        qvel_array = qvel_array[:max_timesteps]
-        action_array = action_array[:max_timesteps]
-
-        images_arrays: dict[str, np.ndarray] = {}
-        for cam in recording_camera_names:
-            key = f"/observations/images/{cam}"
-            cam_list = buffers.get(key, [])
-            if cam_list:
-                images_arrays[cam] = np.stack(cam_list, axis=0)[:max_timesteps]
-
-        dataset_path = dataset_dir_path / f"episode_{idx}.hdf5"
-        with h5py.File(str(dataset_path), "w", rdcc_nbytes=1024 ** 2 * 2) as root:
-            root.attrs["sim"] = True
-            root.attrs["mj_xml_path"] = str(mj_xml_path)
-            root.attrs["scene"] = mj_xml_path.stem
-            if runtime_cfg.simulation.task_name:
-                root.attrs["task_name"] = runtime_cfg.simulation.task_name
-            if object_info is not None:
-                root.attrs["object_shape"] = object_info["shape"]
-                root.attrs["object_size"] = np.asarray(object_info["size"], dtype=np.float64)
-                root.attrs["object_position"] = np.asarray(
-                    object_info["position"], dtype=np.float64
-                )
-                root.attrs["object_yaw"] = float(object_info["yaw"])
-
-            obs = root.create_group("observations")
-            image_group = obs.create_group("images")
-            for cam, img_array in images_arrays.items():
-                h, w = img_array.shape[1:3]
-                dset = image_group.create_dataset(
-                    cam, data=img_array, dtype="uint8", chunks=(1, h, w, 3)
-                )
-                dset.attrs["CLASS"] = np.bytes_("IMAGE")
-
-            obs.create_dataset("qpos", data=qpos_array)
-            obs.create_dataset("qvel", data=qvel_array)
-            root.create_dataset("action", data=action_array)
-        logger.info(f"Episode {idx} saved to {dataset_path}, steps={max_timesteps}")
+    (dataset_root / "command.txt").write_text(" ".join(sys.argv) + "\n", encoding="utf-8")
+    logger.info(f"LeRobotDataset created at {dataset_root} (task={task!r}, state_dim={state_dim}, action_dim={action_dim})")
 
     def on_press(key):
         nonlocal record_start_requested, record_stop_requested, randomize_requested, should_exit
@@ -945,7 +889,7 @@ def main(
         secondary_viewer_stop_events.append(stop_event)
         secondary_viewer_processes.append(viewer_process)
 
-    renderer = mujoco.Renderer(model, width=640, height=480)
+    renderer = mujoco.Renderer(model, width=IMG_WIDTH, height=IMG_HEIGHT)
 
     keyboard_listener = keyboard.Listener(on_press=on_press, on_release=on_release)
     keyboard_listener.start()
@@ -1103,35 +1047,35 @@ def main(
                     except Exception as err:
                         logger.debug(f"Rerun log failed (ignored): {err}")
 
-                if is_recording and episode_buffers is not None:
-                    joint_indices = runtime_cfg.simulation.joint_indices
+                if is_recording:
                     if joint_indices is None:
-                        qpos_sample = np.asarray(data.qpos).copy()
-                        qvel_sample = np.asarray(data.qvel).copy()
+                        qpos_sample = np.asarray(data.qpos)
+                        qvel_sample = np.asarray(data.qvel)
                     else:
-                        qpos_sample = np.asarray(data.qpos)[joint_indices].copy()
-                        qvel_sample = np.asarray(data.qvel)[joint_indices].copy()
+                        qpos_sample = np.asarray(data.qpos)[joint_indices]
+                        qvel_sample = np.asarray(data.qvel)[joint_indices]
 
-                    episode_buffers["/observations/qpos"].append(qpos_sample)
-                    episode_buffers["/observations/qvel"].append(qvel_sample)
-                    ctrl_sample = np.asarray(data.ctrl).copy()
-                    if runtime_cfg.simulation.mocap.wrist_mocap and mocap_id_for_action is not None:
-                        mocap_pos = np.asarray(data.mocap_pos[mocap_id_for_action]).reshape(3).copy()
-                        mocap_quat = np.asarray(data.mocap_quat[mocap_id_for_action]).reshape(4).copy()
+                    ctrl_sample = np.asarray(data.ctrl)
+                    if mocap_id_for_action is not None:
+                        mocap_pos = np.asarray(data.mocap_pos[mocap_id_for_action]).reshape(3)
+                        mocap_quat = np.asarray(data.mocap_quat[mocap_id_for_action]).reshape(4)
                         action_sample = np.concatenate([mocap_pos, mocap_quat, ctrl_sample], axis=0)
                     else:
                         action_sample = ctrl_sample
-                    episode_buffers["/action"].append(action_sample)
 
+                    frame = {
+                        "observation.state": np.concatenate([qpos_sample, qvel_sample]).astype(np.float32),
+                        "action": action_sample.astype(np.float32),
+                        "task": task,
+                        **episode_object_fields,
+                    }
                     for cam_name, cam_spec in recording_camera_specs:
-                        try:
-                            renderer.update_scene(data, camera=cam_spec)
-                            img = renderer.render()
-                            if img.dtype != np.uint8:
-                                img = (np.clip(img, 0.0, 1.0) * 255).astype(np.uint8)
-                            episode_buffers[f"/observations/images/{cam_name}"].append(img)
-                        except Exception as err:
-                            logger.warning(f"Render camera {cam_name} failed: {err}")
+                        renderer.update_scene(data, camera=cam_spec)
+                        img = renderer.render()  # fresh array per call, safe to hand to the async writer
+                        if img.dtype != np.uint8:
+                            img = (np.clip(img, 0.0, 1.0) * 255).astype(np.uint8)
+                        frame[f"observation.images.{cam_name}"] = img
+                    dataset.add_frame(frame)
                 last_control_time = now
 
             # Keep simulation wall-clock synchronized even when startup keyframe
@@ -1140,17 +1084,16 @@ def main(
             while data.time < target_sim_time:
                 mujoco.mj_step(model, data)
 
-            pending_buffers = None
-            pending_episode_idx = None
-            pending_object_info = None
+            discard_episode = False
+            save_episode = False
             do_randomize = False
             with keyboard_lock:
                 if randomize_requested:
-                    if episode_buffers is not None:
+                    if is_recording:
                         logger.info(
                             f"Reset requested; discarded unsaved episode_{episode_idx}"
                         )
-                    episode_buffers = None
+                    discard_episode = is_recording
                     is_recording = False
                     record_start_requested = False
                     record_stop_requested = False
@@ -1164,22 +1107,24 @@ def main(
                     do_randomize = True
                     randomize_requested = False
                 elif record_start_requested:
-                    episode_buffers = init_episode_buffers()
-                    episode_object_info = latest_object_info
+                    episode_object_fields = object_frame_fields(latest_object_info)
                     is_recording = True
                     record_start_requested = False
                     logger.info(f"Started recording episode_{episode_idx}")
                 if record_stop_requested:
-                    if episode_buffers is not None:
-                        pending_buffers = episode_buffers
-                        pending_episode_idx = episode_idx
-                        pending_object_info = episode_object_info
-                        episode_idx += 1
-                        episode_buffers = None
+                    save_episode = is_recording
                     is_recording = False
                     record_stop_requested = False
-            if pending_buffers is not None and pending_episode_idx is not None:
-                save_episode(pending_buffers, pending_episode_idx, pending_object_info)
+            if discard_episode:
+                dataset.clear_episode_buffer()
+            if save_episode:
+                if dataset.has_pending_frames():
+                    n_steps = dataset.writer.episode_buffer["size"]
+                    dataset.save_episode()  # blocks while the videos are encoded; sim catches up afterwards
+                    logger.info(f"Episode {episode_idx} saved to {dataset_root}, steps={n_steps}")
+                    episode_idx += 1
+                else:
+                    logger.warning(f"Episode {episode_idx} has no steps; skipping save.")
             if do_randomize:
                 _, shape_info = _reset_randomized_env(
                     model, data, runtime_cfg, force_shape_name=force_shape
@@ -1195,6 +1140,15 @@ def main(
         logger.info("Ctrl-C received; shutting down and cleaning up")
     finally:
         # Ensure cleanup on any exit path
+        try:
+            if dataset.has_pending_frames():
+                logger.info(f"Discarding unsaved episode_{episode_idx}")
+                dataset.clear_episode_buffer()
+            dataset.finalize()  # writes parquet footers/meta; without it the dataset is unreadable
+            logger.info(f"Dataset finalized: {episode_idx} episode(s) at {dataset_root}")
+        except Exception as err:
+            logger.warning(f"Dataset finalize failed: {err}")
+
         try:
             keyboard_listener.stop()
             keyboard_listener.join()

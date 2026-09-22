@@ -397,8 +397,8 @@ class SimulationConfig:
     # mocap.wrist_mocap is enabled, the mocap target is auto-synced (via the model's
     # <equality><weld> partner body) so the weld constraint doesn't immediately pull it away.
     startup_joint_qpos: Optional[Dict[str, float]] = None
-    # Free-form label recorded into each saved episode's HDF5 attrs (e.g. "pick"); purely
-    # for dataset bookkeeping, does not affect simulation behavior.
+    # LeRobot per-frame `task` string (e.g. "pick"); falls back to the scene XML stem.
+    # Purely dataset bookkeeping, does not affect simulation behavior.
     task_name: Optional[str] = None
     control_hand: str = "left"
     root_ctrl_indices: List[int] = field(default_factory=lambda: [0, 1, 2, 3, 4, 5])
