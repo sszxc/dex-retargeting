@@ -10,7 +10,7 @@ data was recorded at (60 for everything collected so far).
 
 Run (needs h5py + lerobot, e.g. the `lerobot` conda env):
   python example/vector_retargeting/migrate_hdf5_to_lerobot.py \
-      data/sim_hmf_proto5_teleop/pick/good_58 data/lerobot/pick/good_58 --fps 60
+      data/sim_hmf_proto5_teleop/pick/good_58 data/pick/good_58 --fps 60
 """
 
 from __future__ import annotations

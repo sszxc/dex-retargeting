@@ -115,13 +115,13 @@ python example/vector_retargeting/my_retargeting_mujoco.py --runtime-config-path
 
 For honda hand project:
 ```bash
-python example/vector_retargeting/my_retargeting_mujoco.py --runtime-config-path src/dex_retargeting/configs/my/teleop_hmf_hand_proto5_release_right_ur7e_joint.yml --dataset-dir data/lerobot/basketball
+python example/vector_retargeting/my_retargeting_mujoco.py --runtime-config-path src/dex_retargeting/configs/my/teleop_hmf_hand_proto5_release_right_ur7e_joint.yml --dataset-dir data/basketball
 ```
 
 #### 4.2 Useful CLI flags (from `tyro.cli(main)`)
 
 - `--runtime-config-path`: runtime YAML path
-- `--dataset-dir`: dataset output root (default `data/lerobot`)
+- `--dataset-dir`: dataset output root (default `data`)
 - `--viewer-count`: number of passive viewer processes (default `2`)
 
 #### 4.3 Keyboard controls
@@ -151,7 +151,7 @@ Feature schema (shared with `migrate_hdf5_to_lerobot.py`, defined in `lerobot_sc
   `meta/info.json` is the scene XML stem; `fps` = `control_rate_hz`
 
 Old per-episode HDF5 runs were converted with
-`python example/vector_retargeting/migrate_hdf5_to_lerobot.py <hdf5_dir> data/lerobot/<task>/<name> --fps 60`.
+`python example/vector_retargeting/migrate_hdf5_to_lerobot.py <hdf5_dir> data/<task>/<name> --fps 60`.
 
 Notes:
 

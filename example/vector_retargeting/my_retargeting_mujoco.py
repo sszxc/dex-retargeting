@@ -686,7 +686,7 @@ def _reset_randomized_env(
 
 def main(
     runtime_config_path: str,
-    dataset_dir: str = "data/lerobot",
+    dataset_dir: str = "data",
     start_key: str = "s",
     stop_key: str = "e",
     track_key: str = "t",
